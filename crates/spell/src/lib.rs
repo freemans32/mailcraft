@@ -4,10 +4,13 @@
 //! US English word list bundled with MailCraft.
 //!
 //! The reader follows the format described by the hunspell(5) manual page (directives,
-//! single-character flags, prefix and suffix rules, compound patterns). It does not share
-//! code with another spell checker. Suggestions are scored by our own edit distance.
+//! flags written as one character, two (`FLAG long`) or a number (`FLAG num`), flag aliases,
+//! prefix and suffix rules with their continuation flags, `NEEDAFFIX`, `FORBIDDENWORD`,
+//! `CIRCUMFIX`, compound patterns). It does not share code with another spell checker.
+//! Suggestions are scored by our own edit distance.
 //!
-//! Nothing here panics on hostile input. A `SET` other than UTF-8 yields [`Error`].
+//! Nothing here panics on hostile input. A `SET` other than UTF-8 yields [`Error`], unless the
+//! caller read the files in that set and says so ([`Dictionary::parse_decoded`]).
 //! Any other malformed line is skipped, so a dictionary of only broken entries still
 //! parses as an empty word list. [`en_us`] yields `None` when that parse returns
 //! [`Error`], and yields the dictionary when the embedded files parse.
@@ -84,6 +87,8 @@ impl HostChecker for BuiltIn {
     }
 }
 
+#[cfg(test)]
+mod flag_tests;
 #[cfg(test)]
 mod lookup_tests;
 #[cfg(test)]

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Spelling dictionaries for the desktop window (#1797).
 //!
-//! Windows and macOS ask the operating system, and every platform also has the US English list
-//! built into MailCraft. The system's checker is asked on the UI thread.
+//! Windows and macOS ask the operating system; Linux and BSD read the Hunspell dictionaries
+//! installed on the computer (#2238); and every platform also has the US English list built into
+//! MailCraft. The system's checker is asked on the UI thread.
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::cell::RefCell;
-#[cfg(any(target_os = "windows", target_os = "macos", test))]
 use std::ops::Range;
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 use std::time::{Duration, Instant};
@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use mailcraft_ui_egui::spelling::BundledChecker;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use mailcraft_ui_egui::spelling::MAX_ISSUES;
-#[cfg(any(target_os = "windows", target_os = "macos", test))]
 use mailcraft_ui_egui::spelling::{EN_US_TAG, HostChecker};
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use spellkit::Checker;
@@ -29,8 +28,11 @@ pub(crate) fn host() -> mailcraft_ui_egui::spelling::Host {
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) fn host() -> mailcraft_ui_egui::spelling::Host {
-    Box::new(BundledChecker)
+    Box::new(CombinedChecker::<system::SystemChecker>::default())
 }
+
+#[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
+mod system;
 
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 const RETRY_OPEN: Duration = Duration::from_secs(5);
@@ -40,19 +42,16 @@ const REFRESH_LOCALES: Duration = Duration::from_secs(30);
 /// The operating system's dictionaries, plus the built-in US English list.
 ///
 /// `check` and `suggest` send the built-in US English tag to the built-in list and every other tag to `native`.
-#[cfg(any(target_os = "windows", target_os = "macos", test))]
 pub(crate) struct CombinedChecker<N> {
     native: N,
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", test))]
 impl<N: Default> Default for CombinedChecker<N> {
     fn default() -> Self {
         Self { native: N::default() }
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", test))]
 impl<N: HostChecker> HostChecker for CombinedChecker<N> {
     fn locales(&self) -> Vec<String> {
         let mut languages = self.native.locales();

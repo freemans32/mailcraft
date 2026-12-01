@@ -4,6 +4,8 @@
 //! by the hunspell(5) manual page. Unknown directives and malformed lines are skipped.
 //! A `SET` other than UTF-8 is an error.
 
+use std::collections::HashMap;
+
 use crate::error::Error;
 
 const MAX_LINE: usize = 4096;
@@ -13,6 +15,107 @@ const MAX_REPS: usize = 10_000;
 const MAX_ICONV: usize = 1_000;
 const MAX_PATTERNS: usize = 1_000;
 const MAX_ATOMS: usize = 32;
+const MAX_ALIASES: usize = 65_535;
+/// Flags written with more than one character (`FLAG long`, `FLAG num`) are given one character
+/// each from the supplementary private use planes, so the rest of the reader keeps one `char` a flag.
+const PRIVATE_FLAGS: u32 = 0xF0000;
+const MAX_PRIVATE_FLAGS: u32 = 0x1_FFFD;
+
+/// How the affix file writes a flag (`FLAG` in hunspell(5)).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlagMode {
+    /// One character a flag: the default, and `FLAG UTF-8`.
+    Char,
+    /// Two characters a flag (`FLAG long`).
+    Long,
+    /// Decimal numbers separated by commas (`FLAG num`).
+    Num,
+}
+
+/// Reads flags as the affix file writes them, each as one `char`.
+pub(crate) struct Flags {
+    mode: FlagMode,
+    names: HashMap<String, char>,
+    /// Flag lists named by number (`AF`), already read.
+    aliases: Vec<String>,
+    /// The first `AF` line, which gives their count, has been read.
+    af_counted: bool,
+}
+
+impl Flags {
+    fn new(mode: FlagMode) -> Self {
+        Self { mode, names: HashMap::new(), aliases: Vec::new(), af_counted: false }
+    }
+
+    /// One flag written on its own (`PFX <flag> …`, `NOSUGGEST <flag>`), named if new.
+    fn one(&mut self, s: &str) -> Option<char> {
+        match self.mode {
+            FlagMode::Char => one_char(s),
+            FlagMode::Long if s.chars().count() == 2 => self.intern(s),
+            FlagMode::Num if s.parse::<u16>().is_ok_and(|n| n > 0) => self.intern(s),
+            FlagMode::Long | FlagMode::Num => None,
+        }
+    }
+
+    fn intern(&mut self, token: &str) -> Option<char> {
+        if let Some(c) = self.names.get(token) {
+            return Some(*c);
+        }
+        let index = u32::try_from(self.names.len()).ok().filter(|n| *n < MAX_PRIVATE_FLAGS)?;
+        // Plane 15 has 65,534 characters (U+FFFFE and U+FFFFF are not ones), then plane 16.
+        let code = if index < 0xFFFE { PRIVATE_FLAGS.saturating_add(index) } else { 0x10_0000u32.saturating_add(index.saturating_sub(0xFFFE)) };
+        let c = char::from_u32(code)?;
+        self.names.insert(token.to_string(), c);
+        Some(c)
+    }
+
+    /// The tokens of a flag list as the mode writes them.
+    fn tokens(&self, s: &str) -> Vec<String> {
+        match self.mode {
+            FlagMode::Char => s.chars().take(256).map(String::from).collect(),
+            FlagMode::Long => {
+                let chars: Vec<char> = s.chars().take(512).collect();
+                chars.as_chunks::<2>().0.iter().map(|pair| pair.iter().collect()).collect()
+            }
+            FlagMode::Num => s.split(',').take(256).map(|t| t.trim().to_string()).collect(),
+        }
+    }
+
+    fn alias(&self, s: &str) -> Option<String> {
+        if self.aliases.is_empty() || s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(s.parse::<usize>().ok().and_then(|n| self.aliases.get(n.checked_sub(1)?)).cloned().unwrap_or_default())
+    }
+
+    /// A flag list in the affix file (`<add>/<flags>`, `AF <flags>`), naming flags it meets.
+    fn list(&mut self, s: &str) -> String {
+        match self.alias(s) {
+            Some(flags) => flags,
+            None => self.names_in(s),
+        }
+    }
+
+    /// A flag list written out, never an alias number: what an `AF` line holds.
+    fn names_in(&mut self, s: &str) -> String {
+        if self.mode == FlagMode::Char {
+            return s.to_string();
+        }
+        self.tokens(s).iter().filter_map(|token| self.one(token)).collect()
+    }
+
+    /// A flag list in the `.dic` file. A flag the affix file never named is dropped: no rule or
+    /// directive can mean it.
+    pub(crate) fn known(&self, s: &str) -> String {
+        if let Some(flags) = self.alias(s) {
+            return flags;
+        }
+        if self.mode == FlagMode::Char {
+            return s.to_string();
+        }
+        self.tokens(s).iter().filter_map(|token| self.names.get(token).copied()).collect()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -121,6 +224,8 @@ pub(crate) struct Rule {
     pub cross: bool,
     pub strip: String,
     pub add: String,
+    /// Continuation flags (`<add>/<flags>`): affixes the word may take on top of this one.
+    pub cont: String,
     pub condition: Condition,
 }
 
@@ -135,6 +240,13 @@ pub(crate) struct Affix {
     pub prefixes: Vec<Rule>,
     pub suffixes: Vec<Rule>,
     pub reps: Vec<(String, String)>,
+    /// The word is not one without an affix (`NEEDAFFIX`).
+    pub need_affix: Option<char>,
+    /// The word is wrong, whatever else would allow it (`FORBIDDENWORD`).
+    pub forbidden: Option<char>,
+    /// An affix that comes only with a prefix and a suffix together (`CIRCUMFIX`).
+    pub circumfix: Option<char>,
+    pub flags: Flags,
 }
 
 struct Open {
@@ -144,6 +256,11 @@ struct Open {
 }
 
 pub(crate) fn parse(text: &str) -> Result<Affix, Error> {
+    parse_with(text, false)
+}
+
+/// `decoded`: the caller has already read the file in the character set its `SET` names.
+pub(crate) fn parse_with(text: &str, decoded: bool) -> Result<Affix, Error> {
     let mut aff = Affix {
         try_chars: Vec::new(),
         iconv: Vec::new(),
@@ -155,6 +272,10 @@ pub(crate) fn parse(text: &str) -> Result<Affix, Error> {
         prefixes: Vec::new(),
         suffixes: Vec::new(),
         reps: Vec::new(),
+        need_affix: None,
+        forbidden: None,
+        circumfix: None,
+        flags: Flags::new(flag_mode(text)),
     };
     let mut open: Option<Open> = None;
     for raw in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
@@ -179,7 +300,7 @@ pub(crate) fn parse(text: &str) -> Result<Affix, Error> {
         let key = fields.first().copied().unwrap_or("").to_ascii_uppercase();
         if key == "SET" {
             let value = fields.get(1).copied().unwrap_or("");
-            if !value.eq_ignore_ascii_case("UTF-8") && !value.eq_ignore_ascii_case("UTF8") {
+            if !decoded && !value.eq_ignore_ascii_case("UTF-8") && !value.eq_ignore_ascii_case("UTF8") {
                 return Err(Error::UnsupportedEncoding);
             }
             continue;
@@ -189,8 +310,57 @@ pub(crate) fn parse(text: &str) -> Result<Affix, Error> {
     Ok(aff)
 }
 
+/// The `FLAG` directive, read before the rest: every flag in the file is written its way.
+fn flag_mode(text: &str) -> FlagMode {
+    for line in text.lines().take(100_000) {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some("FLAG") {
+            continue;
+        }
+        return match fields.next().map(str::to_ascii_lowercase).as_deref() {
+            Some("long") => FlagMode::Long,
+            Some("num") => FlagMode::Num,
+            _ => FlagMode::Char,
+        };
+    }
+    FlagMode::Char
+}
+
+fn first_flag(aff: &mut Affix, fields: &[&str; 6]) -> Option<char> {
+    aff.flags.one(fields.get(1).copied().unwrap_or(""))
+}
+
 fn apply_line(aff: &mut Affix, open: &mut Option<Open>, key: &str, fields: &[&str; 6], n: usize) {
     match key {
+        "AF" => {
+            // The first `AF` line gives the count; the others a flag list each, numbered from 1.
+            let value = fields.get(1).copied().unwrap_or("");
+            if !aff.flags.af_counted {
+                aff.flags.af_counted = true;
+                if value.bytes().all(|b| b.is_ascii_digit()) {
+                    return;
+                }
+            }
+            if n >= 2 && aff.flags.aliases.len() < MAX_ALIASES {
+                let list = aff.flags.names_in(value);
+                aff.flags.aliases.push(list);
+            }
+        }
+        "NEEDAFFIX" | "PSEUDOROOT" => {
+            if aff.need_affix.is_none() {
+                aff.need_affix = first_flag(aff, fields);
+            }
+        }
+        "FORBIDDENWORD" => {
+            if aff.forbidden.is_none() {
+                aff.forbidden = first_flag(aff, fields);
+            }
+        }
+        "CIRCUMFIX" => {
+            if aff.circumfix.is_none() {
+                aff.circumfix = first_flag(aff, fields);
+            }
+        }
         "TRY" => {
             if aff.try_chars.is_empty() {
                 let raw = fields.get(1).copied().unwrap_or("");
@@ -200,7 +370,7 @@ fn apply_line(aff: &mut Affix, open: &mut Option<Open>, key: &str, fields: &[&st
         "ICONV" => push_pair(&mut aff.iconv, fields, n, MAX_ICONV, false, false),
         "NOSUGGEST" => {
             if aff.nosuggest.is_none() {
-                aff.nosuggest = one_char(fields.get(1).copied().unwrap_or(""));
+                aff.nosuggest = first_flag(aff, fields);
             }
         }
         "COMPOUNDMIN" => {
@@ -210,7 +380,7 @@ fn apply_line(aff: &mut Affix, open: &mut Option<Open>, key: &str, fields: &[&st
         }
         "ONLYINCOMPOUND" => {
             if aff.only_in_compound.is_none() {
-                aff.only_in_compound = one_char(fields.get(1).copied().unwrap_or(""));
+                aff.only_in_compound = first_flag(aff, fields);
             }
         }
         "COMPOUNDRULE" => push_pattern(aff, fields, n),
@@ -258,24 +428,40 @@ fn push_pattern(aff: &mut Affix, fields: &[&str; 6], n: usize) {
     if raw.chars().all(|c| c.is_ascii_digit()) {
         return;
     }
-    if let Some(pattern) = parse_pattern(raw) {
+    if let Some(pattern) = parse_pattern(raw, &mut aff.flags) {
         aff.patterns.push(pattern);
     }
 }
 
-fn parse_pattern(raw: &str) -> Option<Vec<Pat>> {
-    let chars: Vec<char> = raw.chars().take(65).collect();
-    if chars.is_empty() || chars.len() > 64 {
+fn parse_pattern(raw: &str, flags: &mut Flags) -> Option<Vec<Pat>> {
+    let chars: Vec<char> = raw.chars().take(257).collect();
+    let cap = if flags.mode == FlagMode::Char { 64 } else { 256 };
+    if chars.is_empty() || chars.len() > cap {
         return None;
     }
     let mut i = 0usize;
     let mut out = Vec::new();
     while i < chars.len() && out.len() < 32 {
-        let flag = *chars.get(i)?;
-        if flag == '*' || flag == '?' {
+        let first = *chars.get(i)?;
+        if first == '*' || first == '?' {
             return None;
         }
         i = i.saturating_add(1);
+        let flag = if flags.mode == FlagMode::Char {
+            first
+        } else {
+            // A long or numbered flag is written in parentheses: `(aa)(bb)*`, `(12)(7)?`.
+            if first != '(' {
+                return None;
+            }
+            let start = i;
+            while i < chars.len() && chars.get(i).copied() != Some(')') {
+                i = i.saturating_add(1);
+            }
+            let name: String = chars.get(start..i)?.iter().collect();
+            i = i.saturating_add(1);
+            flags.one(&name)?
+        };
         let quant = match chars.get(i).copied() {
             Some('*') => {
                 i = i.saturating_add(1);
@@ -293,17 +479,14 @@ fn parse_pattern(raw: &str) -> Option<Vec<Pat>> {
 }
 
 fn push_affix(aff: &mut Affix, open: &mut Option<Open>, kind: Kind, fields: &[&str; 6], n: usize) {
-    let rules = match kind {
-        Kind::Prefix => &mut aff.prefixes,
-        Kind::Suffix => &mut aff.suffixes,
+    let full = match kind {
+        Kind::Prefix => aff.prefixes.len(),
+        Kind::Suffix => aff.suffixes.len(),
     };
-    if rules.len() >= MAX_RULES {
+    if full >= MAX_RULES {
         return;
     }
-    let flag = match one_char(fields.get(1).copied().unwrap_or("")) {
-        Some(flag) => flag,
-        None => return,
-    };
+    let Some(flag) = aff.flags.one(fields.get(1).copied().unwrap_or("")) else { return };
     if n == 4 {
         let cross = fields.get(2).copied().unwrap_or("");
         let count = fields.get(3).copied().unwrap_or("");
@@ -319,15 +502,23 @@ fn push_affix(aff: &mut Affix, open: &mut Option<Open>, kind: Kind, fields: &[&s
     if group.kind != kind || group.flag != flag {
         return;
     }
+    let cross = group.cross;
     let strip_raw = fields.get(2).copied().unwrap_or("");
-    let add = fields.get(3).copied().unwrap_or("");
+    let (add_raw, cont_raw) = fields.get(3).copied().unwrap_or("").split_once('/').unwrap_or((fields.get(3).copied().unwrap_or(""), ""));
     let cond = fields.get(4).copied().unwrap_or("");
-    if add.is_empty() || add == "0" || add.chars().count() > 64 || strip_raw.chars().count() > 64 {
+    let add = if add_raw == "0" { "" } else { add_raw };
+    let cont = clean_cont(&aff.flags.list(cont_raw));
+    // An affix that adds nothing is a rule only for what may follow it (`SFX S. 0 0/L'D' .`).
+    if (add.is_empty() && cont.is_empty()) || add_raw.is_empty() || add.chars().count() > 64 || strip_raw.chars().count() > 64 {
         return;
     }
     let Some(condition) = parse_condition(cond) else { return };
     let strip = if strip_raw == "0" { String::new() } else { strip_raw.to_string() };
-    rules.push(Rule { flag, cross: group.cross, strip, add: add.to_string(), condition });
+    let rules = match kind {
+        Kind::Prefix => &mut aff.prefixes,
+        Kind::Suffix => &mut aff.suffixes,
+    };
+    rules.push(Rule { flag, cross, strip, add: add.to_string(), cont, condition });
 }
 
 fn parse_condition(raw: &str) -> Option<Condition> {
@@ -425,4 +616,18 @@ fn join_affix(stem: &str, strip: &str, add: &str, prefix: bool) -> Option<String
         out.push_str(add);
     }
     Some(out)
+}
+
+/// At most 64 distinct continuation flags a rule.
+fn clean_cont(raw: &str) -> String {
+    let mut out = String::new();
+    for c in raw.chars() {
+        if out.chars().count() >= 64 {
+            break;
+        }
+        if !out.contains(c) {
+            out.push(c);
+        }
+    }
+    out
 }

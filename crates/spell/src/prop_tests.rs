@@ -12,6 +12,9 @@ proptest! {
         let aff = truncate(&aff, 3000);
         let dic = truncate(&dic, 6000);
         let _ = Dictionary::parse(&aff, &dic);
+        // The same lines read with long and numbered flags, and with any `SET` (#2238).
+        let _ = Dictionary::parse(&format!("FLAG long\n{aff}"), &dic);
+        let _ = Dictionary::parse_decoded(&format!("FLAG num\nAF 1\nAF {aff}"), &dic);
     }
 
     #[test]

@@ -67,6 +67,17 @@ impl Dictionary {
         if self.is_correct(lookup.as_ref()) {
             return None;
         }
+        // A dictionary that keeps `.` in its words for abbreviations (`etc.`, French's `WORDCHARS`)
+        // still ends sentences with one: a word it doesn't know with the dot is tried without it,
+        // and the dot is never marked.
+        let mut hi = hi;
+        let bare = word.trim_end_matches('.');
+        if bare.len() < word.len() {
+            if bare.is_empty() || self.is_correct(normalize_marks(bare).as_ref()) {
+                return None;
+            }
+            hi = lo.saturating_add(bare.len());
+        }
         let from = start.saturating_add(lo);
         let to = start.saturating_add(hi);
         if from < to && text.is_char_boundary(from) && text.is_char_boundary(to) { Some(from..to) } else { None }

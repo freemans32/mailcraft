@@ -156,7 +156,8 @@ pub(crate) fn case_ok(surface: &str, original: &str, folded: &str) -> bool {
     if surface == folded || surface == original {
         return true;
     }
-    if !eq_ignore_case(surface, folded) {
+    // `folded` has lost its accents: `Hésitez` is `hésitez` with a capital, compared as written.
+    if !eq_ignore_case(surface, folded) && !eq_ignore_case(surface, original) {
         return false;
     }
     if is_all_caps(original) {

@@ -25,6 +25,8 @@ mailcraft-host = { workspace = true }
 mailcraft-ui-egui = { workspace = true }
 # The bundled spelling list is parsed off the frame thread at start (`main`).
 mailcraft-spell = { workspace = true }
+# The installed Hunspell dictionaries in the one-byte sets their `SET` lines name (#2238).
+mailcraft-charset = { workspace = true }
 # The control key file's location (shared with the MCP bridge).
 mailcraft-control-key = { workspace = true }
 # Sockets: Send/Receive runs on a background thread.
@@ -64,7 +66,6 @@ mailcraft-jmap = { workspace = true, features = ["stand-in"] }
 mailcraft-ews = { workspace = true, features = ["stand-in"] }
 # A sign-in the provider refuses, as `mailcraft-net` says it.
 mailcraft-proto = { workspace = true }
-mailcraft-charset = { workspace = true }
 # Digital signatures made at Send checked by verifiers that aren't MailCraft's (#30 part 5):
 # rPGP's own for OpenPGP, RustCrypto's CMS reader and ECDSA for S/MIME; the keys and the
 # example.org certificate are made in the test. All already in the tree, the same versions.
