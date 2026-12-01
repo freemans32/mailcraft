@@ -23,13 +23,23 @@ use spellkit::Checker;
 /// the built-in list on its own.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) fn host() -> mailcraft_ui_egui::spelling::Host {
-    Box::new(CombinedChecker::<NativeChecker>::default())
+    with_grammar(CombinedChecker::<NativeChecker>::default())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) fn host() -> mailcraft_ui_egui::spelling::Host {
-    Box::new(CombinedChecker::<system::SystemChecker>::default())
+    with_grammar(CombinedChecker::<system::SystemChecker>::default())
 }
+
+/// `checker`, with the grammar server's findings when `MAILCRAFT_LANGUAGETOOL` names one (#954).
+fn with_grammar(checker: impl HostChecker + 'static) -> mailcraft_ui_egui::spelling::Host {
+    match grammar::server() {
+        Some(server) => Box::new(grammar::GrammarChecker::new(checker, server)),
+        None => Box::new(checker),
+    }
+}
+
+mod grammar;
 
 #[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
 mod system;

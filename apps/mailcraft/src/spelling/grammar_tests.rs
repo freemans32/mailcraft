@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: MailCraft contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+use mailcraft_ui_egui::spelling::HostChecker;
+
+use super::{GrammarChecker, byte_at, encode, language_of, parse};
+
+struct Words;
+
+impl HostChecker for Words {
+    fn locales(&self) -> Vec<String> {
+        vec!["fr-FR".into()]
+    }
+    fn check(&self, _: &str, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+        text.find("trés").map(|at| std::iter::once(at..at + "trés".len()).collect())
+    }
+    fn suggest(&self, _: &str, word: &str) -> Vec<String> {
+        vec![format!("{word}?")]
+    }
+}
+
+/// A server that answers every question with `json`, once.
+fn serve(json: &'static str) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = write!(stream, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{json}");
+        }
+    });
+    addr
+}
+
+#[test]
+fn offsets_count_utf16_units() {
+    assert_eq!(byte_at("été 😀 ok", 4), Some("été ".len()));
+    assert_eq!(byte_at("été 😀 ok", 6), Some("été 😀".len()));
+    assert_eq!(byte_at("ab", 2), Some(2));
+    assert_eq!(byte_at("ab", 3), None);
+    assert_eq!(byte_at("😀", 1), None, "inside a surrogate pair");
+}
+
+#[test]
+fn the_servers_spelling_is_left_to_the_dictionaries() {
+    let json = r#"{"matches":[
+      {"offset":0,"length":3,"replacements":[{"value":"Les"}],"rule":{"issueType":"misspelling"}},
+      {"offset":4,"length":8,"replacements":[{"value":"chats"},{"value":"chat"}],"rule":{"issueType":"grammar"}}]}"#;
+    let found = parse(json, "Lez les chat dorment").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].range, 4..12);
+    assert_eq!(found[0].fixes, ["chats", "chat"]);
+    assert!(parse("not json", "x").is_none());
+    assert!(parse(r#"{"matches":[{"offset":99,"length":1}]}"#, "abc").unwrap().is_empty());
+}
+
+#[test]
+fn grammar_is_added_beside_spelling_and_offers_the_servers_fixes() {
+    let json = r#"{"matches":[
+      {"offset":0,"length":8,"replacements":[{"value":"Les chats"}],"rule":{"issueType":"grammar"}},
+      {"offset":13,"length":4,"replacements":[{"value":"autre"}],"rule":{"issueType":"grammar"}}]}"#;
+    let checker = GrammarChecker::new(Words, serve(json));
+    let text = "Les chat sont trés beaux";
+    let ranges = checker.check("fr-FR", text).unwrap();
+    assert!(ranges.contains(&(0..8)), "{ranges:?}");
+    assert!(ranges.contains(&text.find("trés").map(|at| at..at + 5).unwrap()));
+    assert_eq!(ranges.len(), 2, "the finding on top of a misspelling is dropped: {ranges:?}");
+    assert_eq!(checker.suggest("fr-FR", "Les chat"), ["Les chats"]);
+    assert_eq!(checker.suggest("fr-FR", "trés"), ["trés?"]);
+    // The same text is not asked twice: the server above answered once and is gone.
+    assert_eq!(checker.check("fr-FR", text).unwrap().len(), 2);
+}
+
+#[test]
+fn a_silent_server_costs_nothing_but_the_grammar() {
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let checker = GrammarChecker::new(Words, dead);
+    let ranges = checker.check("fr-FR", "Un trés bon texte").unwrap();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0], 3..8);
+    assert!(checker.state.borrow().down_until.is_some());
+}
+
+#[test]
+fn french_is_asked_as_fr_and_text_is_escaped() {
+    assert_eq!(language_of("fr-CA"), "fr");
+    assert_eq!(language_of("de-DE"), "de-DE");
+    assert_eq!(encode("é a&b"), "%C3%A9%20a%26b");
+}
