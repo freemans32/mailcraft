@@ -138,6 +138,10 @@ impl<H: HostChecker> HostChecker for GrammarChecker<H> {
         fixes.filter(|fixes| !fixes.is_empty()).unwrap_or_else(|| self.inner.suggest(locale, word))
     }
 
+    fn is_grammar(&self, word: &str) -> bool {
+        lock(&self.state).fixes.contains_key(word)
+    }
+
     fn answers(&self) -> u64 {
         lock(&self.state).answers
     }

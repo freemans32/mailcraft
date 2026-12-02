@@ -1293,7 +1293,7 @@ pub(crate) fn show_doc(app: &mut MailApp, ui: &mut Ui, which: Which, min_height:
                 for issue in &checked.issues {
                     let is_typing = typing && sel.is_empty() && sel.head > p.start + issue.span.start && sel.head <= p.start + issue.span.end;
                     if !is_typing {
-                        paint_spelling(painter, p, at, issue.span.clone(), t.icon_red, &mut row_cursor);
+                        paint_spelling(painter, p, at, issue.span.clone(), (spelling::is_grammar(app, &issue.word), &t), &mut row_cursor);
                         marks += 1;
                     }
                 }
@@ -1474,7 +1474,14 @@ fn paint_selection(painter: &egui::Painter, p: &Para, at: egui::Pos2, sel: Selec
     }
 }
 
-fn paint_spelling(painter: &egui::Painter, p: &Para, at: egui::Pos2, span: std::ops::Range<usize>, ink: egui::Color32, cursor: &mut (usize, usize)) {
+fn paint_spelling(
+    painter: &egui::Painter,
+    p: &Para,
+    at: egui::Pos2,
+    span: std::ops::Range<usize>,
+    ink: (bool, &crate::theme::Tokens),
+    cursor: &mut (usize, usize),
+) {
     let (mut row_index, mut start) = *cursor;
     for row in p.galley.rows.iter().skip(row_index) {
         let end = start + row.char_count_including_newline().0;
@@ -1490,7 +1497,7 @@ fn paint_spelling(painter: &egui::Painter, p: &Para, at: egui::Pos2, span: std::
             let left = x + row.x_offset(CharIndex(lo - start));
             let right = x + row.x_offset(CharIndex(hi - start));
             let y = at.y + row.max_y() - 1.0;
-            spelling::paint_squiggle(painter, left, right, y, ink);
+            spelling::paint_mark(painter, left, right, y, ink.0, ink.1);
         }
         start = end;
         if start >= span.end {

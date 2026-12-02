@@ -59,6 +59,11 @@ pub trait HostChecker {
     fn answers(&self) -> u64 {
         0
     }
+    /// Whether `word`, a span this host marked, is a grammar finding rather than a misspelling:
+    /// the window draws it differently.
+    fn is_grammar(&self, _word: &str) -> bool {
+        false
+    }
     /// Whether such an answer is still to come, so that the window looks again soon.
     fn waiting(&self) -> bool {
         false

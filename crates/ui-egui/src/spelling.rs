@@ -869,6 +869,22 @@ pub(crate) fn paint_squiggle(painter: &egui::Painter, left: f32, right: f32, y: 
     painter.add(egui::Shape::line(path, egui::Stroke::new(1.0, ink)));
 }
 
+/// The mark under a span: the red wave for a misspelling, two straight blue lines for grammar.
+pub(crate) fn paint_mark(painter: &egui::Painter, left: f32, right: f32, y: f32, grammar: bool, t: &crate::theme::Tokens) {
+    if !grammar {
+        return paint_squiggle(painter, left, right, y, t.icon_red);
+    }
+    let stroke = egui::Stroke::new(1.0, t.accent);
+    for dy in [-1.0, 1.0] {
+        painter.line_segment([egui::pos2(left, y + dy), egui::pos2(right, y + dy)], stroke);
+    }
+}
+
+/// Whether the host marked `word` as a grammar finding.
+pub(crate) fn is_grammar(app: &MailApp, word: &str) -> bool {
+    app.services.spelling.as_deref().is_some_and(|host| host.is_grammar(word))
+}
+
 /// Words typed into File › Options, separated by commas, spaces or new lines.
 /// Words from a custom-dictionary draft that were not added, including the one that failed and
 /// every word after it, so the draft can be tried again.

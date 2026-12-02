@@ -112,7 +112,7 @@ pub(crate) fn decorate(app: &mut MailApp, ui: &mut egui::Ui, out: &TextEditOutpu
         let issues = cached_issues(&ctx, app, out.response.id, locale, shown, now);
         let origin = galley_origin(out);
         let painter = ui.painter().with_clip_rect(out.text_clip_rect);
-        let ink = Tokens::get(&ctx).icon_red;
+        let tokens = Tokens::get(&ctx);
         for issue in &issues {
             let hide = typing && caret.is_some_and(|index| index > issue.span.start && index <= issue.span.end);
             if hide {
@@ -120,7 +120,14 @@ pub(crate) fn decorate(app: &mut MailApp, ui: &mut egui::Ui, out: &TextEditOutpu
             }
             let start = out.galley.pos_from_cursor(egui::text::CCursor::new(issue.span.start));
             let end = out.galley.pos_from_cursor(egui::text::CCursor::new(issue.span.end));
-            spelling::paint_squiggle(&painter, origin.x + start.min.x, origin.x + end.min.x, origin.y + start.max.y - 1.0, ink);
+            spelling::paint_mark(
+                &painter,
+                origin.x + start.min.x,
+                origin.x + end.min.x,
+                origin.y + start.max.y - 1.0,
+                spelling::is_grammar(app, &issue.word),
+                &tokens,
+            );
             marks = marks.saturating_add(1);
         }
     }
