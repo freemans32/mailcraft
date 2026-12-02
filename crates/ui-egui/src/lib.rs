@@ -336,6 +336,8 @@ pub mod software;
 pub mod spelling;
 mod spelling_dialog;
 #[cfg(test)]
+mod spelling_grammar_tests;
+#[cfg(test)]
 mod spelling_prefs_tests;
 mod spelling_subject;
 #[cfg(test)]
