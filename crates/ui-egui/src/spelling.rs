@@ -471,6 +471,20 @@ pub(crate) fn bump(app: &mut MailApp) {
     app.spelling_rev = app.spelling_rev.wrapping_add(1);
 }
 
+/// A host that answers on a thread of its own: when an answer has come, checks are done again;
+/// while one is awaited, the window looks again soon.
+pub(crate) fn poll_host(app: &mut MailApp, ctx: &Context) {
+    let Some(host) = app.services.spelling.as_deref() else { return };
+    let (answers, waiting) = (host.answers(), host.waiting());
+    if answers != app.spelling_answers {
+        app.spelling_answers = answers;
+        bump(app);
+    }
+    if waiting {
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+}
+
 /// A saved language tag: control characters removed, capped, and `off` dropped (that choice is per message).
 pub(crate) fn clean_language(tag: &str) -> String {
     let mut out = String::new();

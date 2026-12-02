@@ -22,6 +22,20 @@ impl HostChecker for Words {
     }
 }
 
+/// Check until the server's answer has come in, as the window does when `answers` changes.
+fn settled(checker: &GrammarChecker<Words>, text: &str) -> Vec<std::ops::Range<usize>> {
+    let before = checker.answers();
+    let first = checker.check("fr-FR", text).unwrap();
+    for _ in 0..200 {
+        if checker.answers() != before {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = first;
+    checker.check("fr-FR", text).unwrap()
+}
+
 /// A server that answers every question with `json`, once.
 fn serve(json: &'static str) -> std::net::SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -59,13 +73,25 @@ fn the_servers_spelling_is_left_to_the_dictionaries() {
 }
 
 #[test]
+fn a_question_to_the_server_never_holds_the_caller() {
+    // A server that accepts and never answers: the check comes back at once, with spelling alone.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let checker = GrammarChecker::new(Words, silent.local_addr().unwrap());
+    let start = std::time::Instant::now();
+    let ranges = checker.check("fr-FR", "Les chat sont trés beaux").unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(ranges.len(), 1);
+    assert!(checker.waiting());
+}
+
+#[test]
 fn grammar_is_added_beside_spelling_and_offers_the_servers_fixes() {
     let json = r#"{"matches":[
       {"offset":0,"length":8,"replacements":[{"value":"Les chats"}],"rule":{"issueType":"grammar"}},
       {"offset":13,"length":4,"replacements":[{"value":"autre"}],"rule":{"issueType":"grammar"}}]}"#;
     let checker = GrammarChecker::new(Words, serve(json));
     let text = "Les chat sont trés beaux";
-    let ranges = checker.check("fr-FR", text).unwrap();
+    let ranges = settled(&checker, text);
     assert!(ranges.contains(&(0..8)), "{ranges:?}");
     assert!(ranges.contains(&text.find("trés").map(|at| at..at + 5).unwrap()));
     assert_eq!(ranges.len(), 2, "the finding on top of a misspelling is dropped: {ranges:?}");
@@ -82,7 +108,13 @@ fn a_silent_server_costs_nothing_but_the_grammar() {
     let ranges = checker.check("fr-FR", "Un trés bon texte").unwrap();
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0], 3..8);
-    assert!(checker.state.borrow().down_until.is_some());
+    for _ in 0..200 {
+        if !checker.waiting() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(super::lock(&checker.state).down_until.is_some());
 }
 
 #[test]

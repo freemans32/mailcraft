@@ -7,27 +7,30 @@
 //! grammar findings are marked like misspellings, and its replacements are offered on a
 //! right click. The server's own spelling findings are left out: the dictionaries do that.
 //!
-//! The question is asked on the UI thread, after the typing pause, with a short time limit; a
-//! server that does not answer is left alone for ten seconds. The built-in US English list is
+//! The question is asked on a thread of its own, so typing never waits for it; a server that
+//! does not answer is left alone for ten seconds. The built-in US English list is
 //! not sent: it has its own suggestions.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mailcraft_ui_egui::spelling::{EN_US_TAG, HostChecker};
 
 const CONNECT: Duration = Duration::from_millis(300);
-const ANSWER: Duration = Duration::from_secs(4);
+/// The first question loads the language into the server, which takes a while.
+const ANSWER: Duration = Duration::from_secs(30);
 const BACKOFF: Duration = Duration::from_secs(10);
 /// What is read from the server at most.
 const MAX_REPLY: u64 = 4 << 20;
 const MAX_TEXT: usize = 20_000;
 const MAX_CACHED: usize = 64;
 const MAX_FIXES: usize = 256;
+/// Questions on their way at once.
+const MAX_PENDING: usize = 2;
 
 /// The server named by `MAILCRAFT_LANGUAGETOOL`, when it is a loopback address.
 pub(crate) fn server() -> Option<SocketAddr> {
@@ -35,11 +38,12 @@ pub(crate) fn server() -> Option<SocketAddr> {
     addr.ip().is_loopback().then_some(addr)
 }
 
-/// `inner`'s findings plus the grammar server's.
+/// `inner`'s findings plus the grammar server's. The server is asked on a thread of its own; the
+/// window marks what it already knows and checks again when an answer comes (`answers`).
 pub(crate) struct GrammarChecker<H> {
     inner: H,
     server: SocketAddr,
-    state: RefCell<State>,
+    state: Arc<Mutex<State>>,
 }
 
 #[derive(Default)]
@@ -47,6 +51,8 @@ struct State {
     asked: HashMap<(String, String), Vec<Found>>,
     /// Replacements by the text they were found for.
     fixes: HashMap<String, Vec<String>>,
+    pending: HashSet<(String, String)>,
+    answers: u64,
     down_until: Option<Instant>,
 }
 
@@ -56,38 +62,55 @@ struct Found {
     fixes: Vec<String>,
 }
 
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl<H> GrammarChecker<H> {
     pub(crate) fn new(inner: H, server: SocketAddr) -> Self {
-        Self { inner, server, state: RefCell::default() }
+        Self { inner, server, state: Arc::default() }
     }
 
+    /// What the server said about `text`, if it has said it; otherwise it is asked, and nothing is waited for.
     fn found(&self, locale: &str, text: &str) -> Vec<Found> {
-        let Ok(mut state) = self.state.try_borrow_mut() else { return Vec::new() };
         let key = (locale.to_owned(), text.to_owned());
+        let mut state = lock(&self.state);
         if let Some(found) = state.asked.get(&key) {
             return found.clone();
         }
-        if state.down_until.is_some_and(|until| Instant::now() < until) {
+        let down = state.down_until.is_some_and(|until| Instant::now() < until);
+        if down || state.pending.len() >= MAX_PENDING || !state.pending.insert(key.clone()) {
             return Vec::new();
         }
-        let Some(found) = ask(self.server, language_of(locale), text) else {
-            state.down_until = Some(Instant::now() + BACKOFF);
-            return Vec::new();
-        };
-        state.down_until = None;
-        if state.asked.len() >= MAX_CACHED {
-            state.asked.clear();
-        }
-        if state.fixes.len() >= MAX_FIXES {
-            state.fixes.clear();
-        }
-        for one in &found {
-            if let Some(span) = text.get(one.range.clone()) {
-                state.fixes.insert(span.to_owned(), one.fixes.clone());
+        drop(state);
+        let (shared, server) = (Arc::clone(&self.state), self.server);
+        let spawned = std::thread::Builder::new().name("grammar".into()).spawn(move || {
+            let found = ask(server, language_of(&key.0), &key.1);
+            let mut state = lock(&shared);
+            state.pending.remove(&key);
+            let Some(found) = found else {
+                state.down_until = Some(Instant::now() + BACKOFF);
+                return;
+            };
+            state.down_until = None;
+            if state.asked.len() >= MAX_CACHED {
+                state.asked.clear();
             }
+            if state.fixes.len() >= MAX_FIXES {
+                state.fixes.clear();
+            }
+            for one in &found {
+                if let Some(span) = key.1.get(one.range.clone()) {
+                    state.fixes.insert(span.to_owned(), one.fixes.clone());
+                }
+            }
+            state.asked.insert(key, found);
+            state.answers = state.answers.wrapping_add(1);
+        });
+        if spawned.is_err() {
+            lock(&self.state).pending.clear();
         }
-        state.asked.insert(key, found.clone());
-        found
+        Vec::new()
     }
 }
 
@@ -111,8 +134,16 @@ impl<H: HostChecker> HostChecker for GrammarChecker<H> {
     }
 
     fn suggest(&self, locale: &str, word: &str) -> Vec<String> {
-        let fixes = self.state.try_borrow().ok().and_then(|state| state.fixes.get(word).cloned());
+        let fixes = lock(&self.state).fixes.get(word).cloned();
         fixes.filter(|fixes| !fixes.is_empty()).unwrap_or_else(|| self.inner.suggest(locale, word))
+    }
+
+    fn answers(&self) -> u64 {
+        lock(&self.state).answers
+    }
+
+    fn waiting(&self) -> bool {
+        !lock(&self.state).pending.is_empty()
     }
 }
 

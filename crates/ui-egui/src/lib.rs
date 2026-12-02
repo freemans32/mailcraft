@@ -1823,6 +1823,8 @@ pub struct MailApp {
     /// Bumped when as-you-type, the default language, the custom dictionary, Ignore All or the
     /// ignore switches change, so a cached check is done again.
     pub(crate) spelling_rev: u64,
+    /// [`HostChecker::answers`] when the window last looked.
+    spelling_answers: u64,
     pub services: Services,
     pub dialog: Option<dialogs::Dialog>,
     /// The contacts picked together in the People list with Ctrl (⌘ on a Mac) and a click, the
@@ -2292,6 +2294,7 @@ impl MailApp {
             ui: UiState::default(),
             spelling_ignored: Default::default(),
             spelling_rev: 0,
+            spelling_answers: 0,
             attachment_selection: None,
             attachment_preview: None,
             pending_attachment_preview: None,
@@ -6348,6 +6351,7 @@ impl MailApp {
             opening::show(self, ui);
             return;
         }
+        spelling::poll_host(self, &ctx);
         let t = theme::Tokens::get(&ctx);
         self.hit.clear();
         // What was chosen in a text's menu, for a text of the main window, before anything reads

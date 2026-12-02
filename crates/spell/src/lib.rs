@@ -54,6 +54,15 @@ pub trait HostChecker {
     fn check(&self, locale: &str, text: &str) -> Option<Vec<Range<usize>>>;
     /// Spellings to offer for `word`. Empty when `locale` is not available.
     fn suggest(&self, locale: &str, word: &str) -> Vec<String>;
+    /// How many answers have come in that a host looks up on a thread of its own. The window
+    /// checks again when it changes. A host that answers at once keeps the zero.
+    fn answers(&self) -> u64 {
+        0
+    }
+    /// Whether such an answer is still to come, so that the window looks again soon.
+    fn waiting(&self) -> bool {
+        false
+    }
 }
 
 /// The US English dictionary embedded in this crate.
