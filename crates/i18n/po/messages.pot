@@ -1383,6 +1383,11 @@ msgstr ""
 msgid "Also Hotmail, Live and MSN"
 msgstr ""
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Also check grammar"
+msgstr ""
+
 #. command label
 #: crates/ui-egui/src/lib.rs
 msgid "Always Download Pictures from Sender"
@@ -6595,6 +6600,11 @@ msgid "Ignore Once"
 msgstr ""
 
 #. interface
+#: crates/ui-egui/src/spelling.rs
+msgid "Ignore This Finding"
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/backstage.rs
 msgid "Ignore words in UPPERCASE"
 msgstr ""
@@ -9196,6 +9206,11 @@ msgstr ""
 msgid "Needs Google sign-in"
 msgstr ""
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Needs a LanguageTool server on this computer (127.0.0.1:8081). Nothing is sent anywhere else."
+msgstr ""
+
 #. name
 #: crates/ui-egui/src/theme/blue.rs
 msgid "Neutral grey"
@@ -9848,7 +9863,7 @@ msgid "No such account"
 msgstr ""
 
 #. interface
-#: crates/ui-egui/src/spelling_dialog.rs
+#: crates/ui-egui/src/spelling.rs crates/ui-egui/src/spelling_dialog.rs
 msgid "No suggestions"
 msgstr ""
 

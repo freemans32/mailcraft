@@ -327,3 +327,37 @@ fn beginning_ime_composition_cancels_a_pending_spelling_review() {
     let selection = harness.state().session.compose.as_ref().unwrap().body.selection();
     assert_eq!((selection.start(), selection.end()), (7, 17));
 }
+
+/// A host that marks a phrase as grammar and says why.
+struct French;
+
+impl HostChecker for French {
+    fn locales(&self) -> Vec<String> {
+        vec!["fr-FR".to_string()]
+    }
+    fn check(&self, _: &str, _: &str) -> Option<Vec<Range<usize>>> {
+        Some(Vec::new())
+    }
+    fn suggest(&self, _: &str, word: &str) -> Vec<String> {
+        if word == "Les chat" { vec!["Les chats".into(), "Le chat".into()] } else { vec!["gâteaux".into()] }
+    }
+    fn is_grammar(&self, word: &str) -> bool {
+        word == "Les chat"
+    }
+    fn explain(&self, word: &str) -> Option<String> {
+        self.is_grammar(word).then(|| "Le déterminant s'accorde avec le nom.".to_string())
+    }
+}
+
+#[test]
+fn a_grammar_finding_carries_its_reason_and_skips_the_custom_dictionary() {
+    let custom = vec!["Les chats".to_string(), "Les chap".to_string()];
+    let grammar = Suggestions::new(&French, "fr-FR", Issue::at(0..8, "Les chat".into()), 0, &custom);
+    assert!(grammar.grammar);
+    assert_eq!(grammar.note.as_deref(), Some("Le déterminant s'accorde avec le nom."));
+    assert_eq!(grammar.words(), ["Les chats", "Le chat"], "the dictionary's near words are not offered for a phrase");
+
+    let spelling = Suggestions::new(&French, "fr-FR", Issue::at(0..7, "gateaux".into()), 0, &[]);
+    assert!(!spelling.grammar && spelling.note.is_none());
+    assert_eq!(spelling.words(), ["gâteaux"]);
+}

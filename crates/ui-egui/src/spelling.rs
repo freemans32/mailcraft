@@ -43,6 +43,9 @@ pub(crate) struct Issue {
 pub(crate) struct Suggestions {
     issue: Issue,
     words: Vec<String>,
+    /// A grammar finding, and the host's reason for it, rather than a misspelling.
+    grammar: bool,
+    note: Option<String>,
 }
 
 /// What the spelling menu asked for: a replacement, or one of the dictionary actions.
@@ -229,9 +232,18 @@ impl Issue {
 
 impl Suggestions {
     pub(crate) fn new(host: &dyn HostChecker, locale: &str, mut issue: Issue, start: usize, custom: &[String]) -> Self {
-        let words = suggest_words(host, locale, &issue.word, custom);
+        let grammar = host.is_grammar(&issue.word);
+        let words = if grammar {
+            let mut words = host.suggest(locale, &issue.word);
+            words.retain(|word| kept_suggestion(word));
+            words.truncate(MAX_SUGGESTIONS);
+            words
+        } else {
+            suggest_words(host, locale, &issue.word, custom)
+        };
+        let note = if grammar { host.explain(&issue.word) } else { None };
         issue.span = start + issue.span.start..start + issue.span.end;
-        Self { issue, words }
+        Self { issue, words, grammar, note }
     }
 
     pub(crate) fn word(&self) -> &str {
@@ -250,8 +262,13 @@ impl Suggestions {
 
     pub(crate) fn show(&self, ui: &mut Ui, chosen: &mut Option<Choice>) -> bool {
         let mut keyboard = false;
+        if let Some(note) = &self.note {
+            ui.add(egui::Label::new(egui::RichText::new(note).italics()).wrap_mode(egui::TextWrapMode::Wrap));
+            ui.set_max_width(320.0);
+            ui.separator();
+        }
         if self.words.is_empty() {
-            ui.label(tl!("No spelling suggestions"));
+            ui.label(if self.grammar { tl!("No suggestions") } else { tl!("No spelling suggestions") });
         }
         for word in &self.words {
             let response = ui.button(word);
@@ -262,17 +279,19 @@ impl Suggestions {
             }
         }
         ui.separator();
-        let ignore = ui.button(tl!("Ignore All"));
+        let ignore = ui.button(if self.grammar { tl!("Ignore This Finding") } else { tl!("Ignore All") });
         keyboard |= ignore.has_focus();
         if ignore.clicked() {
             *chosen = Some(Choice::IgnoreAll);
             ui.close();
         }
-        let add = ui.button(tl!("Add to Dictionary"));
-        keyboard |= add.has_focus();
-        if add.clicked() {
-            *chosen = Some(Choice::Add);
-            ui.close();
+        if !self.grammar {
+            let add = ui.button(tl!("Add to Dictionary"));
+            keyboard |= add.has_focus();
+            if add.clicked() {
+                *chosen = Some(Choice::Add);
+                ui.close();
+            }
         }
         ui.separator();
         keyboard
@@ -476,6 +495,11 @@ pub(crate) fn bump(app: &mut MailApp) {
 pub(crate) fn poll_host(app: &mut MailApp, ctx: &Context) {
     let Some(host) = app.services.spelling.as_deref() else { return };
     let (answers, waiting) = (host.answers(), host.waiting());
+    if app.ui.spelling_grammar != app.spelling_grammar_told {
+        host.set_grammar(app.ui.spelling_grammar);
+        app.spelling_grammar_told = app.ui.spelling_grammar;
+        bump(app);
+    }
     if answers != app.spelling_answers {
         app.spelling_answers = answers;
         bump(app);
@@ -722,6 +746,7 @@ fn spelling_state(app: &MailApp) -> Value {
         "language": app.ui.spelling_language,
         "ignoreUppercase": app.ui.spelling_ignore_uppercase,
         "ignoreNumbers": app.ui.spelling_ignore_numbers,
+        "grammar": app.ui.spelling_grammar,
         "customWords": app.ui.custom_dictionary.len(),
     })
 }
@@ -746,6 +771,7 @@ fn spelling_command(app: &mut MailApp, p: &Value) -> Result<Value, String> {
     let as_you_type = opt_bool(p, "asYouType")?;
     let ignore_uppercase = opt_bool(p, "ignoreUppercase")?;
     let ignore_numbers = opt_bool(p, "ignoreNumbers")?;
+    let grammar = opt_bool(p, "grammar")?;
     // Checked before anything is written, so an unknown tag leaves the saved choices as they were.
     let language = match p.get("language") {
         None | Some(Value::Null) => None,
@@ -769,6 +795,12 @@ fn spelling_command(app: &mut MailApp, p: &Value) -> Result<Value, String> {
         && on != app.ui.spelling_ignore_numbers
     {
         app.ui.spelling_ignore_numbers = on;
+        changed = true;
+    }
+    if let Some(on) = grammar
+        && on != app.ui.spelling_grammar
+    {
+        app.ui.spelling_grammar = on;
         changed = true;
     }
     if let Some(tag) = language

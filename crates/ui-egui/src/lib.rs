@@ -1037,6 +1037,8 @@ pub struct UiState {
     /// Skip a word that contains a digit.
     #[serde(deserialize_with = "spelling::read_on")]
     pub spelling_ignore_numbers: bool,
+    /// Grammar is checked too, by the host that can (#954). Off until the owner turns it on.
+    pub spelling_grammar: bool,
     /// File › Options › Mail, "Open new messages, replies and forwards in a new window" (#286):
     /// New Email, a reply or a forward the owner starts opens in a window of its own rather than
     /// in the reading pane. Off unless the owner turns it on; kept as `repliesInWindow`.
@@ -1187,6 +1189,7 @@ impl Default for UiState {
             custom_dictionary: Vec::new(),
             spelling_ignore_uppercase: true,
             spelling_ignore_numbers: true,
+            spelling_grammar: false,
             replies_in_window: false,
             attachment_pictures: true,
             swipe_left: swipe::Action::None,
@@ -1294,7 +1297,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
         "ui.spelling",
         "Spelling Options",
         "File › Options",
-        r#"{"asYouType"?: bool, "language"?: string ("" = Automatic, else a tag the host offers; "off" is not a saved choice), "ignoreUppercase"?: bool, "ignoreNumbers"?: bool} — with no params, answers {"asYouType", "language", "ignoreUppercase", "ignoreNumbers", "customWords": number}"#,
+        r#"{"asYouType"?: bool, "language"?: string ("" = Automatic, else a tag the host offers; "off" is not a saved choice), "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "grammar"?: bool} — with no params, answers {"asYouType", "language", "ignoreUppercase", "ignoreNumbers", "grammar", "customWords": number}"#,
     ),
     (
         "ui.dictionary.add",
@@ -1825,6 +1828,8 @@ pub struct MailApp {
     pub(crate) spelling_rev: u64,
     /// [`HostChecker::answers`] when the window last looked.
     spelling_answers: u64,
+    /// The grammar choice the host was last told.
+    spelling_grammar_told: bool,
     pub services: Services,
     pub dialog: Option<dialogs::Dialog>,
     /// The contacts picked together in the People list with Ctrl (⌘ on a Mac) and a click, the
@@ -2295,6 +2300,7 @@ impl MailApp {
             spelling_ignored: Default::default(),
             spelling_rev: 0,
             spelling_answers: 0,
+            spelling_grammar_told: false,
             attachment_selection: None,
             attachment_preview: None,
             pending_attachment_preview: None,

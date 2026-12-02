@@ -1667,6 +1667,11 @@ msgstr "既に連絡先にあります"
 msgid "Also Hotmail, Live and MSN"
 msgstr "Hotmail、Live、MSN も対象"
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Also check grammar"
+msgstr ""
+
 #. command label
 #: crates/ui-egui/src/lib.rs
 #, fuzzy
@@ -7947,6 +7952,11 @@ msgid "Ignore Once"
 msgstr "無視"
 
 #. interface
+#: crates/ui-egui/src/spelling.rs
+msgid "Ignore This Finding"
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/backstage.rs
 #, fuzzy
 msgid "Ignore words in UPPERCASE"
@@ -11071,6 +11081,11 @@ msgstr "「新しいバージョンの確認」が必要です。"
 msgid "Needs Google sign-in"
 msgstr "Google へのサインインが必要です"
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Needs a LanguageTool server on this computer (127.0.0.1:8081). Nothing is sent anywhere else."
+msgstr ""
+
 #. name
 #: crates/ui-egui/src/theme/blue.rs
 #, fuzzy
@@ -11866,7 +11881,7 @@ msgid "No such account"
 msgstr "そのようなアカウントはありません"
 
 #. interface
-#: crates/ui-egui/src/spelling_dialog.rs
+#: crates/ui-egui/src/spelling.rs crates/ui-egui/src/spelling_dialog.rs
 #, fuzzy
 msgid "No suggestions"
 msgstr "修正候補はありません"

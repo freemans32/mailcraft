@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Grammar from a LanguageTool server running on this computer (#954).
 //!
-//! Off unless `MAILCRAFT_LANGUAGETOOL` names the server (`127.0.0.1:8081`). Only a loopback
-//! address is accepted, so nothing of a message leaves the computer for it. The server's
+//! Off until the owner turns it on in File › Options › Spelling. The server is `127.0.0.1:8081`,
+//! or the address `MAILCRAFT_LANGUAGETOOL` names; only a loopback address is accepted, so nothing
+//! of a message leaves the computer for it. The server's
 //! grammar findings are marked like misspellings, and its replacements are offered on a
 //! right click. The server's own spelling findings are left out: the dictionaries do that.
 //!
@@ -15,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -32,10 +34,12 @@ const MAX_FIXES: usize = 256;
 /// Questions on their way at once.
 const MAX_PENDING: usize = 2;
 
-/// The server named by `MAILCRAFT_LANGUAGETOOL`, when it is a loopback address.
-pub(crate) fn server() -> Option<SocketAddr> {
-    let addr: SocketAddr = std::env::var("MAILCRAFT_LANGUAGETOOL").ok()?.trim().parse().ok()?;
-    addr.ip().is_loopback().then_some(addr)
+const DEFAULT_SERVER: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 8081);
+
+/// The server: `MAILCRAFT_LANGUAGETOOL` when it names a loopback address, else the usual one.
+pub(crate) fn server() -> SocketAddr {
+    let named = std::env::var("MAILCRAFT_LANGUAGETOOL").ok().and_then(|text| text.trim().parse::<SocketAddr>().ok());
+    named.filter(|addr| addr.ip().is_loopback()).unwrap_or(DEFAULT_SERVER)
 }
 
 /// `inner`'s findings plus the grammar server's. The server is asked on a thread of its own; the
@@ -43,23 +47,30 @@ pub(crate) fn server() -> Option<SocketAddr> {
 pub(crate) struct GrammarChecker<H> {
     inner: H,
     server: SocketAddr,
+    on: AtomicBool,
     state: Arc<Mutex<State>>,
 }
 
 #[derive(Default)]
 struct State {
     asked: HashMap<(String, String), Vec<Found>>,
-    /// Replacements by the text they were found for.
-    fixes: HashMap<String, Vec<String>>,
+    /// What the server said about a span, by the text of the span.
+    fixes: HashMap<String, Fix>,
     pending: HashSet<(String, String)>,
     answers: u64,
     down_until: Option<Instant>,
 }
 
 #[derive(Clone)]
+struct Fix {
+    fixes: Vec<String>,
+    message: String,
+}
+
+#[derive(Clone)]
 struct Found {
     range: Range<usize>,
-    fixes: Vec<String>,
+    fix: Fix,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -68,7 +79,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 
 impl<H> GrammarChecker<H> {
     pub(crate) fn new(inner: H, server: SocketAddr) -> Self {
-        Self { inner, server, state: Arc::default() }
+        Self { inner, server, on: AtomicBool::new(false), state: Arc::default() }
     }
 
     /// What the server said about `text`, if it has said it; otherwise it is asked, and nothing is waited for.
@@ -101,7 +112,7 @@ impl<H> GrammarChecker<H> {
             }
             for one in &found {
                 if let Some(span) = key.1.get(one.range.clone()) {
-                    state.fixes.insert(span.to_owned(), one.fixes.clone());
+                    state.fixes.insert(span.to_owned(), one.fix.clone());
                 }
             }
             state.asked.insert(key, found);
@@ -121,7 +132,7 @@ impl<H: HostChecker> HostChecker for GrammarChecker<H> {
 
     fn check(&self, locale: &str, text: &str) -> Option<Vec<Range<usize>>> {
         let mut ranges = self.inner.check(locale, text)?;
-        if locale == EN_US_TAG || text.len() > MAX_TEXT || !text.chars().any(char::is_alphabetic) {
+        if !self.on.load(Ordering::Relaxed) || locale == EN_US_TAG || text.len() > MAX_TEXT || !text.chars().any(char::is_alphabetic) {
             return Some(ranges);
         }
         let spelling = ranges.len();
@@ -134,8 +145,20 @@ impl<H: HostChecker> HostChecker for GrammarChecker<H> {
     }
 
     fn suggest(&self, locale: &str, word: &str) -> Vec<String> {
-        let fixes = lock(&self.state).fixes.get(word).cloned();
-        fixes.filter(|fixes| !fixes.is_empty()).unwrap_or_else(|| self.inner.suggest(locale, word))
+        let fix = lock(&self.state).fixes.get(word).cloned();
+        fix.map(|fix| fix.fixes).filter(|fixes| !fixes.is_empty()).unwrap_or_else(|| self.inner.suggest(locale, word))
+    }
+
+    fn grammar_available(&self) -> bool {
+        true
+    }
+
+    fn set_grammar(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
+    }
+
+    fn explain(&self, word: &str) -> Option<String> {
+        lock(&self.state).fixes.get(word).map(|fix| fix.message.clone()).filter(|message| !message.is_empty())
     }
 
     fn is_grammar(&self, word: &str) -> bool {
@@ -207,7 +230,8 @@ fn parse(json: &str, text: &str) -> Option<Vec<Found>> {
             .and_then(|list| list.as_array())
             .map(|list| list.iter().filter_map(|one| one.get("value")?.as_str()).take(6).map(str::to_owned).collect())
             .unwrap_or_default();
-        found.push(Found { range: start..end, fixes });
+        let message = item.get("message").and_then(|text| text.as_str()).unwrap_or_default().chars().take(300).collect();
+        found.push(Found { range: start..end, fix: Fix { fixes, message } });
     }
     Some(found)
 }

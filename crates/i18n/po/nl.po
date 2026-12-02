@@ -1630,6 +1630,11 @@ msgstr "Staat al bij uw contactpersonen"
 msgid "Also Hotmail, Live and MSN"
 msgstr "Ook Hotmail, Live en MSN"
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Also check grammar"
+msgstr ""
+
 #. command label
 #: crates/ui-egui/src/lib.rs
 msgid "Always Download Pictures from Sender"
@@ -7676,6 +7681,11 @@ msgid "Ignore Once"
 msgstr "Eenmaal negeren"
 
 #. interface
+#: crates/ui-egui/src/spelling.rs
+msgid "Ignore This Finding"
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/backstage.rs
 #, fuzzy
 msgid "Ignore words in UPPERCASE"
@@ -10719,6 +10729,11 @@ msgstr "Controleren op nieuwe versies is nodig."
 msgid "Needs Google sign-in"
 msgstr "Heeft aanmelding bij Google nodig"
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Needs a LanguageTool server on this computer (127.0.0.1:8081). Nothing is sent anywhere else."
+msgstr ""
+
 #. name
 #: crates/ui-egui/src/theme/blue.rs
 #, fuzzy
@@ -11488,7 +11503,7 @@ msgid "No such account"
 msgstr "Geen dergelijk account"
 
 #. interface
-#: crates/ui-egui/src/spelling_dialog.rs
+#: crates/ui-egui/src/spelling.rs crates/ui-egui/src/spelling_dialog.rs
 #, fuzzy
 msgid "No suggestions"
 msgstr "Geen suggesties"

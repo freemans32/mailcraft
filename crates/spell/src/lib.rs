@@ -59,6 +59,16 @@ pub trait HostChecker {
     fn answers(&self) -> u64 {
         0
     }
+    /// Whether this host can check grammar too, which the owner then turns on or off.
+    fn grammar_available(&self) -> bool {
+        false
+    }
+    /// Grammar checking on or off. Findings come with the next check, which the window asks for.
+    fn set_grammar(&self, _on: bool) {}
+    /// Why `word`, a grammar finding, was marked, in the language of the text.
+    fn explain(&self, _word: &str) -> Option<String> {
+        None
+    }
     /// Whether `word`, a span this host marked, is a grammar finding rather than a misspelling:
     /// the window draws it differently.
     fn is_grammar(&self, _word: &str) -> bool {

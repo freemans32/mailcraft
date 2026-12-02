@@ -176,7 +176,13 @@ fn spelling_commands_answer_and_refuse_what_they_should() {
     assert_eq!(state["ignoreUppercase"], true);
     assert_eq!(state["ignoreNumbers"], true);
     assert_eq!(state["customWords"], 0);
+    assert_eq!(state["grammar"], false, "grammar is off until the owner turns it on");
     assert_eq!(window.spelling_rev, rev, "reading the state changes nothing");
+    assert_eq!(window.execute("ui.spelling", json!({"grammar": true})).unwrap()["grammar"], true);
+    assert!(window.spelling_rev > rev, "checks are done again with it");
+    assert!(window.execute("ui.spelling", json!({"grammar": "yes"})).is_err());
+    window.execute("ui.spelling", json!({"grammar": false})).unwrap();
+    let rev = window.spelling_rev;
 
     let set =
         window.execute("ui.spelling", json!({"asYouType": false, "language": "it-IT", "ignoreUppercase": false, "ignoreNumbers": false})).unwrap();

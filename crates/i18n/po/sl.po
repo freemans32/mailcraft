@@ -1667,6 +1667,11 @@ msgstr "Že med vašimi stiki"
 msgid "Also Hotmail, Live and MSN"
 msgstr "Tudi Hotmail, Live in MSN"
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Also check grammar"
+msgstr ""
+
 #. command label
 #: crates/ui-egui/src/lib.rs
 #, fuzzy
@@ -7998,6 +8003,11 @@ msgid "Ignore Once"
 msgstr "Prezri enkrat"
 
 #. interface
+#: crates/ui-egui/src/spelling.rs
+msgid "Ignore This Finding"
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/backstage.rs
 #, fuzzy
 msgid "Ignore words in UPPERCASE"
@@ -11137,6 +11147,11 @@ msgstr "Potrebuje preverjanje novih različic."
 msgid "Needs Google sign-in"
 msgstr "Potrebuje prijavo z Google"
 
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Needs a LanguageTool server on this computer (127.0.0.1:8081). Nothing is sent anywhere else."
+msgstr ""
+
 #. name
 #: crates/ui-egui/src/theme/blue.rs
 #, fuzzy
@@ -11932,7 +11947,7 @@ msgid "No such account"
 msgstr "Takega računa ni"
 
 #. interface
-#: crates/ui-egui/src/spelling_dialog.rs
+#: crates/ui-egui/src/spelling.rs crates/ui-egui/src/spelling_dialog.rs
 #, fuzzy
 msgid "No suggestions"
 msgstr "Ni predlogov"

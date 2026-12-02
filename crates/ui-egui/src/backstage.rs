@@ -867,6 +867,15 @@ fn spelling_options(app: &mut MailApp, ui: &mut Ui, t: &Tokens) {
     if ui.checkbox(&mut numbers, tl!("Ignore words that contain numbers")).changed() {
         let _ = app.run("ui.spelling", json!({"ignoreNumbers": numbers}));
     }
+    if app.services.spelling.as_deref().is_some_and(|host| host.grammar_available()) {
+        let mut grammar = app.ui.spelling_grammar;
+        if ui.checkbox(&mut grammar, tl!("Also check grammar")).changed() {
+            let _ = app.run("ui.spelling", json!({"grammar": grammar}));
+        }
+        ui.label(
+            egui::RichText::new(tl!("Needs a LanguageTool server on this computer (127.0.0.1:8081). Nothing is sent anywhere else.")).small().weak(),
+        );
+    }
     ui.label(egui::RichText::new(tl!("Custom dictionary")).color(t.text));
     let count = app.ui.custom_dictionary.len();
     ui.label(tln!(count, "{n} word", "{n} words"));

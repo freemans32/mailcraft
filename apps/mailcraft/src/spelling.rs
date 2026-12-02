@@ -31,12 +31,9 @@ pub(crate) fn host() -> mailcraft_ui_egui::spelling::Host {
     with_grammar(CombinedChecker::<system::SystemChecker>::default())
 }
 
-/// `checker`, with the grammar server's findings when `MAILCRAFT_LANGUAGETOOL` names one (#954).
+/// `checker`, with the grammar server's findings when the owner turns them on (#954).
 fn with_grammar(checker: impl HostChecker + 'static) -> mailcraft_ui_egui::spelling::Host {
-    match grammar::server() {
-        Some(server) => Box::new(grammar::GrammarChecker::new(checker, server)),
-        None => Box::new(checker),
-    }
+    Box::new(grammar::GrammarChecker::new(checker, grammar::server()))
 }
 
 mod grammar;
